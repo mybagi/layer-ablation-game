@@ -53,6 +53,13 @@
     .intro { margin: 1.65rem 0 1.3rem; }
     h1 { font-size: calc(clamp(2.15rem, 5.2vw + 2px, 3.3rem) + var(--site-font-increase)); line-height: 1.13; }
     .intro p { max-width: 46rem; margin-top: .55rem; color: var(--muted); }
+    .best-record { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .65rem; margin-top: .8rem; }
+    #best-record { font-weight: 700; font-variant-numeric: tabular-nums; }
+    .challenger-entry { width: min(100%, 32rem); padding: clamp(.8rem, 3vw, 1.2rem); }
+    .challenger-entry h2 { font-size: calc(1.25rem + var(--site-font-increase)); }
+    .challenger-entry form { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; }
+    .challenger-entry input { flex: 1 1 13rem; min-width: 0; min-height: 44px; padding: .42rem .65rem; font: inherit; color: inherit; border: 1px solid var(--line); border-radius: .48rem; background: var(--page); }
+    .completion h2, .achievement h2 { overflow-wrap: anywhere; }
     .levels { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .42rem; }
     .levels button { padding: .4rem .18rem; font-size: calc(.88rem + var(--site-font-increase)); }
     .levels button[aria-current="step"], .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
@@ -203,8 +210,19 @@
     <section class="intro">
       <h1 data-en="Layer Overlay Puzzle">层叠消融</h1>
       <p data-en="Slide the filled pieces to match the target. Even overlaps disappear and odd overlaps remain.">平移实心图块，拼出目标图形。重叠区域逢偶相消，逢奇保留。</p>
+      <div class="best-record">
+        <span data-en="Best record on this browser">本浏览器历史最高纪录</span>
+        <output id="best-record">已通过 0 关 · 0 分</output>
+      </div>
     </section>
-    <section id="game" aria-labelledby="stage-title">
+    <section id="challenger-entry" class="challenger-entry panel" aria-labelledby="challenger-title" hidden>
+      <h2 id="challenger-title" data-en="Enter your challenger nickname">请输入挑战者昵称</h2>
+      <form id="challenger-form">
+        <input id="challenger-name" name="nickname" type="text" aria-labelledby="challenger-title" autocomplete="off" maxlength="24" required>
+        <button type="submit" class="primary" data-en="Start challenge">开始挑战</button>
+      </form>
+    </section>
+    <section id="game" aria-labelledby="stage-title" hidden>
       <nav id="levels" class="levels" aria-label="选择关卡" data-en-label="Choose a level"></nav>
       <div class="stage">
         <h2 id="stage-title" tabindex="-1"></h2>
@@ -255,7 +273,7 @@
       <button id="retry" type="button" class="primary" data-en="Retry this level">重试本关</button>
     </section>
     <section id="completion" class="completion panel" aria-labelledby="completion-title" hidden>
-      <h2 id="completion-title" tabindex="-1" data-en="Congratulations! All five levels cleared.">恭喜，五关全部通过！</h2>
+      <h2 id="completion-title" tabindex="-1"></h2>
       <ul id="results" class="results" aria-label="各关最高分" data-en-label="Best score for each level"></ul>
       <p id="hidden-qualification" class="qualification" data-en="Replay level 5 and earn a full 10 points to unlock the hidden level." hidden>重玩第五关并获得满分 10 分，即可解锁隐藏关。</p>
       <button id="restart" type="button" class="primary" data-en="Play again">重新挑战</button>
@@ -270,7 +288,7 @@
     </section>
     <section id="achievement" class="achievement panel" aria-labelledby="achievement-title" hidden>
       <span class="achievement-mark" aria-hidden="true">✦</span>
-      <h2 id="achievement-title" tabindex="-1" data-en="Master of Overlays">消融之王</h2>
+      <h2 id="achievement-title" tabindex="-1"></h2>
       <p data-en="You conquered the hidden sixth level.">你已拿下地狱难度的隐藏第六关。</p>
       <p id="achievement-score"></p>
       <button id="achievement-restart" type="button" class="primary" data-en="Play again">重新挑战</button>
@@ -298,7 +316,7 @@
     <noscript><p data-en="Enable JavaScript to play.">请启用 JavaScript 开始游戏。</p></noscript>
   </main>
   <footer class="wrap footer">
-    <span><span data-en="Last updated">更新于</span> <time datetime="2026-11-19">2026-11-19</time></span>
+    <span><span data-en="Last updated">更新于</span> <time datetime="2026-12-09">2026-12-09</time></span>
   </footer>
   <script src="./locale.js"></script>
   <script>
@@ -475,6 +493,14 @@
     const staticLabels = Array.from(document.querySelectorAll('[data-en-label]'), element => [element, element.getAttribute('aria-label')]);
     const adminEntry = new URLSearchParams(location.search).get('admin') === '1';
     const adminOnline = location.protocol === 'https:';
+    const recordKey = 'layer-ablation:best-record:v1';
+    const nicknameInput = $('challenger-name');
+    const navigationType = performance.getEntriesByType('navigation')[0]?.type;
+    const savedNickname = window.history.state?.layerAblationNickname;
+    let challengerName = navigationType === 'reload' && typeof savedNickname === 'string'
+      ? savedNickname.trim().slice(0, nicknameInput.maxLength)
+      : '';
+    let bestRecord = readRecord() ?? {level: 0, score: 0};
     const adminNotes = {
       offline: ['管理员验证需连接线上 HTTPS 站点。', 'Administrator verification requires the online HTTPS site.'],
       checking: ['正在验证…', 'Verifying…'],
@@ -736,7 +762,76 @@
       board.setAttribute('aria-disabled', String(Boolean(peekEnds)));
     }
 
+    function readRecord() {
+      try {
+        const record = JSON.parse(localStorage.getItem(recordKey));
+        if (Number.isInteger(record?.level) && record.level >= 0 && record.level <= durations.length &&
+            Number.isInteger(record.score) && record.score >= record.level * passingScore &&
+            record.score <= record.level * maxLevelScore) return record;
+      } catch {}
+      return null;
+    }
+
+    function ranksHigher(candidate, record) {
+      return candidate.level > record.level || (candidate.level === record.level && candidate.score > record.score);
+    }
+
+    function renderRecord() {
+      const stored = readRecord();
+      if (stored && ranksHigher(stored, bestRecord)) bestRecord = stored;
+      const {level, score} = bestRecord;
+      $('best-record').textContent = t(
+        `已通过 ${level} 关 · ${score} 分`,
+        `${level} ${level === 1 ? 'level' : 'levels'} cleared · ${score} ${score === 1 ? 'point' : 'points'}`,
+      );
+    }
+
+    function recordResult() {
+      if (adminAuthorized) return;
+      const scores = bestScores.filter(value => value !== null);
+      const record = {level: scores.length, score: scores.reduce((total, value) => total + value, 0)};
+      const stored = readRecord();
+      if (stored && ranksHigher(stored, bestRecord)) bestRecord = stored;
+      if (ranksHigher(record, bestRecord)) {
+        bestRecord = record;
+        try { localStorage.setItem(recordKey, JSON.stringify(record)); } catch {}
+      }
+      renderRecord();
+    }
+
+    function saveNickname() {
+      const state = {...window.history.state};
+      if (challengerName) state.layerAblationNickname = challengerName;
+      else if (Object.hasOwn(state, 'layerAblationNickname')) delete state.layerAblationNickname;
+      else return;
+      try { window.history.replaceState(state, ''); } catch {}
+    }
+
+    function showChallengerEntry() {
+      challengerName = '';
+      saveNickname();
+      stageState = 'idle';
+      stopClock();
+      stopFireworks();
+      cancelReveal();
+      document.body.classList.remove('hell');
+      $('challenger-form').reset();
+      nicknameInput.setCustomValidity('');
+      $('challenger-entry').hidden = false;
+      $('game').hidden = true;
+      $('timeout').hidden = true;
+      $('completion').hidden = true;
+      $('achievement').hidden = true;
+      renderRecord();
+      renderAdmin();
+    }
+
+    function congratulations(zh, en) {
+      return t('恭喜挑战者 ', 'Congratulations, challenger ') + challengerName + t(zh, en);
+    }
+
     function enter(index, focus = true, initialNote = 'start') {
+      if (!challengerName) return;
       stopClock();
       stopFireworks();
       cancelReveal();
@@ -755,6 +850,7 @@
       failedScore = null;
       stageState = 'playing';
       deadline = performance.now() + durations[index] * 60000;
+      $('challenger-entry').hidden = true;
       $('game').hidden = false;
       $('timeout').hidden = true;
       $('completion').hidden = true;
@@ -779,6 +875,7 @@
       $('timeout').hidden = true;
       $('achievement').hidden = true;
       $('completion').hidden = false;
+      $('completion-title').textContent = congratulations('，五关全部通过！', '! All five levels cleared.');
       $('results').replaceChildren(...normalScores().map((value, index) => {
         const row = document.createElement('li');
         const text = document.createElement('span');
@@ -843,6 +940,7 @@
     }
 
     function displayAchievement() {
+      $('achievement-title').textContent = congratulations('，获得「消融之王」！', '! You are the Master of Overlays.');
       const points = pointsText(bestScores[hiddenIndex]);
       $('achievement-score').textContent = t(
         `隐藏关最高分 ${points}`, `Hidden level best: ${points}`,
@@ -930,6 +1028,7 @@
     function finishCurrent(value) {
       const firstNormalClear = !cleared();
       bestScores[current] = Math.max(bestScores[current] ?? value, value);
+      recordResult();
       if (current === hiddenIndex) showAchievement();
       else if (cleared()) showResults(true, firstNormalClear);
       else enter(normalScores().indexOf(null), true, 'advanced');
@@ -1104,8 +1203,8 @@
     }
 
     function renderAdmin() {
-      $('admin-tools').hidden = !adminEntry;
-      if (!adminEntry) return;
+      $('admin-tools').hidden = !adminEntry || !challengerName;
+      if ($('admin-tools').hidden) return;
       const message = adminMessage ?? (adminOnline ? null : 'offline');
       $('admin-status').textContent = message ? t(...adminNotes[message]) : '';
       $('admin-form').hidden = adminAuthorized;
@@ -1167,10 +1266,24 @@
       current = hiddenIndex;
       showAchievement();
     });
+    nicknameInput.addEventListener('input', () => nicknameInput.setCustomValidity(''));
+    $('challenger-form').addEventListener('submit', event => {
+      event.preventDefault();
+      const name = nicknameInput.value.trim();
+      if (!name) {
+        nicknameInput.setCustomValidity(t('请输入挑战者昵称', 'Enter your challenger nickname'));
+        nicknameInput.reportValidity();
+        return;
+      }
+      challengerName = name;
+      saveNickname();
+      restart();
+    });
     $('restart').addEventListener('click', restart);
     $('achievement-restart').addEventListener('click', restart);
     document.addEventListener('visibilitychange', updateClock);
-    window.addEventListener('pageshow', event => { if (event.persisted) restart(); });
+    window.addEventListener('pageshow', event => { if (event.persisted) showChallengerEntry(); });
+    window.addEventListener('storage', event => { if (event.key === recordKey) renderRecord(); });
 
     function displayLanguage() {
       document.title = t('层叠消融', 'Layer Overlay Puzzle');
@@ -1183,9 +1296,12 @@
       const firstRender = lang === undefined;
       lang = selected;
       displayLanguage();
+      renderRecord();
+      nicknameInput.setCustomValidity('');
       if (firstRender) {
         languageSelect.disabled = false;
-        enter(0, false);
+        if (challengerName) enter(0, false);
+        else showChallengerEntry();
         return;
       }
       if (!$('completion').hidden) showResults(false);
